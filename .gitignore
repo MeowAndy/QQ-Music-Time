@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+*.egg
+
+# 虚拟环境
+venv/
+.venv/
+env/
+.env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 项目数据
+backend/data/*
+!backend/data/.gitkeep
+
+# 临时文件
+backend/tmp/*
+!backend/tmp/.gitkeep
+
+# 日志
+*.log
+
+# 下载的图片（可重新生成）
+backend/qqyy_images/
