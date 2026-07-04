@@ -20,7 +20,7 @@ from .qqyy import (
     QQMusicClient, QQMusicAuth, QQMusicClientError,
     fetch_qr_code, poll_qr_status, refresh_credential,
     report_play_time, save_data_url_image,
-    format_play_time,
+    format_play_time, search_songs,
 )
 from .auto_play import (
     AutoPlayManager, calculate_auto_play_interval,
@@ -99,6 +99,21 @@ class ReportRequest(BaseModel):
     report_type: str  # 年报/月报/周报/日报
     alias: str = ""
 
+class SearchSongRequest(BaseModel):
+    keyword: str
+    limit: int = 20
+
+class SetSongRequest(BaseModel):
+    alias: str
+    song_id: str
+    song_name: str
+    singer: str = ""
+
+class SetGlobalSongRequest(BaseModel):
+    song_id: str
+    song_name: str
+    singer: str = ""
+
 
 # ------ 辅助函数 ------
 
@@ -122,6 +137,7 @@ async def api_list_accounts():
     accounts = _get_accounts()
     default_alias = store.get_default_alias(DEFAULT_USER_KEY)
     running_aliases = auto_play_manager.get_running_accounts(DEFAULT_USER_KEY)
+    global_song = store.get_global_song(DEFAULT_USER_KEY)
     return {
         "accounts": [
             {
@@ -130,10 +146,14 @@ async def api_list_accounts():
                 "is_default": a.alias == default_alias,
                 "is_auto_playing": a.alias in running_aliases,
                 "updated_at": a.updated_at,
+                "song_id": a.song_id,
+                "song_name": a.song_name,
+                "singer": a.singer,
             }
             for a in accounts
         ],
         "default_alias": default_alias,
+        "global_song": global_song,
     }
 
 
@@ -470,6 +490,55 @@ async def api_all_account_info():
     return {"success": True, "results": results}
 
 
+# ------ 歌曲搜索 ------ 
+
+@app.post("/api/song/search")
+async def api_search_songs(req: SearchSongRequest):
+    """搜索 QQ 音乐歌曲"""
+    try:
+        results = await run_blocking(search_songs, req.keyword, req.limit)
+        return {"success": True, "results": results}
+    except Exception as e:
+        logger.warning(f"搜索歌曲失败: {e}")
+        raise HTTPException(status_code=500, detail="搜索歌曲失败")
+
+
+@app.post("/api/song/set")
+async def api_set_song(req: SetSongRequest):
+    """设置账号刷歌的歌曲"""
+    try:
+        store.update_account_song(DEFAULT_USER_KEY, req.alias, req.song_id, req.song_name, req.singer)
+        logger.info(f'设置账号 "{req.alias}" 刷歌歌曲: {req.song_name} ({req.song_id})')
+        return {"success": True, "message": f'已设置账号 "{req.alias}" 刷歌歌曲为 "{req.song_name}"'}
+    except AccountNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/song/global-set")
+async def api_set_global_song(req: SetGlobalSongRequest):
+    """设置全局默认刷歌歌曲"""
+    try:
+        store.set_global_song(DEFAULT_USER_KEY, req.song_id, req.song_name, req.singer)
+        name = req.song_name or "默认歌曲（硬编码）"
+        logger.info(f'设置全局默认刷歌歌曲: {req.song_name} ({req.song_id})')
+        return {"success": True, "message": f'已设置全局默认刷歌歌曲为 "{name}"'}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/song/global-clear")
+async def api_clear_global_song():
+    """清除全局默认歌曲，恢复为硬编码默认"""
+    try:
+        store.set_global_song(DEFAULT_USER_KEY, "", "", "")
+        logger.info("已清除全局默认刷歌歌曲，恢复为硬编码默认")
+        return {"success": True, "message": "已清除全局默认歌曲，恢复为硬编码默认"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ------ 刷时长 ------
 
 @app.post("/api/play/report")
@@ -480,8 +549,9 @@ async def api_report_play_time(req: PlayTimeRequest):
     except (AccountNotFoundError, AccountSelectionError) as e:
         raise HTTPException(status_code=404, detail=str(e))
 
+    sid, sname, ssinger = store.get_effective_song(DEFAULT_USER_KEY, account)
     try:
-        await auto_play_manager.report_once(account)
+        await auto_play_manager.report_once(account, sid, sname, ssinger)
         return {"success": True, "message": f'账号 "{account.alias}" 刷时长成功（10 分钟）'}
     except Exception as e:
         logger.warning(f"刷时长失败: {e}")
@@ -499,8 +569,9 @@ async def api_auto_start(req: AutoPlayRequest):
     if auto_play_manager.is_running(DEFAULT_USER_KEY, account.alias):
         raise HTTPException(status_code=400, detail=f'账号 "{account.alias}" 自动刷时长已在运行中')
 
+    sid, sname, ssinger = store.get_effective_song(DEFAULT_USER_KEY, account)
     try:
-        await auto_play_manager.report_once(account)
+        await auto_play_manager.report_once(account, sid, sname, ssinger)
     except Exception as e:
         logger.warning(f"自动刷时长首刷失败: {e}")
         raise HTTPException(status_code=500, detail=f'账号 "{account.alias}" 自动刷时长首刷失败')
@@ -513,7 +584,8 @@ async def api_auto_start(req: AutoPlayRequest):
     except Exception:
         pass
 
-    if not auto_play_manager.start(DEFAULT_USER_KEY, account, initial_count=1, initial_delay=True):
+    if not auto_play_manager.start(DEFAULT_USER_KEY, account, initial_count=1, initial_delay=True,
+                                   song_id=sid, song_name=sname, singer=ssinger):
         raise HTTPException(status_code=400, detail=f'账号 "{account.alias}" 自动刷时长已在运行中')
 
     return {
@@ -542,7 +614,8 @@ async def api_auto_start_all():
     started = []
     running = []
     for account in accounts:
-        if auto_play_manager.start(DEFAULT_USER_KEY, account):
+        sid, sname, ssinger = store.get_effective_song(DEFAULT_USER_KEY, account)
+        if auto_play_manager.start(DEFAULT_USER_KEY, account, song_id=sid, song_name=sname, singer=ssinger):
             started.append(account.alias)
         else:
             running.append(account.alias)
@@ -564,7 +637,8 @@ async def api_report_all():
 
     def _report(account: StoredAccount) -> tuple[str, bool]:
         try:
-            report_play_time(account.uin, account.qqmusic_key)
+            sid, sname, ssinger = store.get_effective_song(DEFAULT_USER_KEY, account)
+            report_play_time(account.uin, account.qqmusic_key, song_id=sid, song_name=sname, singer=ssinger)
             return account.alias, True
         except Exception:
             return account.alias, False

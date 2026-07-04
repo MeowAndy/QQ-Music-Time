@@ -124,6 +124,7 @@
                                 <th class="px-5 py-3 font-medium">别名</th>
                                 <th class="px-5 py-3 font-medium">UIN</th>
                                 <th class="px-5 py-3 font-medium">默认</th>
+                                <th class="px-5 py-3 font-medium">刷歌歌曲</th>
                                 <th class="px-5 py-3 font-medium">自动刷时长</th>
                                 <th class="px-5 py-3 font-medium">操作</th>
                             </tr>
@@ -137,6 +138,13 @@
                                     <button v-else @click="switchAccount(acc.alias)" class="text-xs text-blue-500 hover:text-blue-700">设为默认</button>
                                 </td>
                                 <td class="px-5 py-4">
+                                    <div v-if="acc.song_name" class="flex items-center gap-1">
+                                        <span class="text-xs bg-purple-50 text-purple-600 px-2 py-0.5 rounded truncate max-w-[120px]" :title="`${acc.song_name} - ${acc.singer}`" v-text="acc.song_name"></span>
+                                        <button @click="openSongSearch(acc)" class="text-xs text-purple-500 hover:text-purple-700 ml-1">✏️</button>
+                                    </div>
+                                    <button v-else @click="openSongSearch(acc)" class="text-xs text-purple-500 hover:text-purple-700">选择歌曲</button>
+                                </td>
+                                <td class="px-5 py-4">
                                     <span v-if="acc.is_auto_playing" class="flex items-center gap-1 text-green-600 text-sm"><span class="pulse-dot"></span> 运行中</span>
                                     <span v-else class="text-gray-400 text-sm">-</span>
                                 </td>
@@ -148,10 +156,28 @@
                                 </td>
                             </tr>
                             <tr v-if="accounts.length === 0">
-                                <td colspan="5" class="text-center py-8 text-gray-400">暂无账号</td>
+                                <td colspan="6" class="text-center py-8 text-gray-400">暂无账号</td>
                             </tr>
                         </tbody>
                     </table>
+                </div>
+
+                <!-- 全局默认歌曲 -->
+                <div class="bg-white rounded-xl shadow-sm p-5 mt-6">
+                    <h3 class="font-semibold text-gray-700 mb-3">🌐 全局默认歌曲</h3>
+                    <p class="text-xs text-gray-400 mb-3">未单独设置歌曲的账号将使用此歌曲刷时长。若全局也未设置，则使用硬编码默认歌曲。</p>
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <div v-if="globalSong.song_name" class="flex items-center gap-2">
+                                <span class="text-sm bg-purple-50 text-purple-700 px-3 py-1 rounded" v-text="`${globalSong.song_name} ${globalSong.singer ? ' - ' + globalSong.singer : ''}`"></span>
+                            </div>
+                            <span v-else class="text-sm text-gray-400">使用硬编码默认歌曲（蔡健雅）</span>
+                        </div>
+                        <div class="flex gap-2">
+                            <button @click="openGlobalSongSearch()" class="text-xs px-3 py-1.5 bg-purple-500 text-white rounded-lg hover:bg-purple-600">选择歌曲</button>
+                            <button v-if="globalSong.song_name" @click="clearGlobalSong()" class="text-xs px-3 py-1.5 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200">清除</button>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -171,6 +197,7 @@
                         <thead>
                             <tr class="bg-gray-50 text-left text-sm text-gray-500">
                                 <th class="px-5 py-3 font-medium">账号</th>
+                                <th class="px-5 py-3 font-medium">刷歌歌曲</th>
                                 <th class="px-5 py-3 font-medium">状态</th>
                                 <th class="px-5 py-3 font-medium">操作</th>
                             </tr>
@@ -178,6 +205,17 @@
                         <tbody class="divide-y divide-gray-100">
                             <tr v-for="acc in accounts" :key="acc.alias" class="hover:bg-gray-50">
                                 <td class="px-5 py-4 font-medium" v-text="acc.alias"></td>
+                                <td class="px-5 py-4">
+                                    <template v-if="acc.song_name">
+                                        <span class="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded" v-text="acc.song_name"></span>
+                                        <span class="text-xs text-purple-300 ml-1">⚡单账号</span>
+                                    </template>
+                                    <template v-else-if="globalSong.song_name">
+                                        <span class="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded" v-text="globalSong.song_name"></span>
+                                        <span class="text-xs text-blue-300 ml-1">🌐全局</span>
+                                    </template>
+                                    <span v-else class="text-xs text-gray-400">默认歌曲</span>
+                                </td>
                                 <td class="px-5 py-4">
                                     <span v-if="acc.is_auto_playing" class="flex items-center gap-1 text-green-600"><span class="pulse-dot"></span> 自动刷时长中</span>
                                     <span v-else class="text-gray-400">空闲</span>
@@ -325,6 +363,38 @@
         </div>
     </div>
 
+<!-- 歌曲选择弹窗 -->
+    <div v-if="showSongModal" class="fixed inset-0 z-30 flex items-center justify-center qr-modal" @click.self="showSongModal=false">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg mx-4 max-h-[80vh] flex flex-col">
+            <div class="flex items-center justify-between p-5 border-b">
+                <h3 class="text-lg font-bold">🎵 选择刷歌歌曲</h3>
+                <button @click="showSongModal=false" class="text-gray-400 hover:text-gray-600">✕</button>
+            </div>
+            <div class="p-4 border-b">
+                <div class="flex gap-2">
+                    <input v-model="songKeyword" @keyup.enter="searchSongs()" class="flex-1 border rounded-lg px-3 py-2 text-sm" placeholder="输入歌曲名搜索...">
+                    <button @click="searchSongs()" :disabled="loading" class="px-4 py-2 bg-purple-500 text-white rounded-lg hover:bg-purple-600 disabled:opacity-50 text-sm">搜索</button>
+                </div>
+                <p v-if="songIsGlobal" class="text-xs text-blue-500 mt-2">🌐 正在设置 <strong>全局默认歌曲</strong>，所有未单独设置的账号将使用此歌曲</p>
+                <p v-else-if="songTargetAlias" class="text-xs text-purple-500 mt-2">正在为账号 <strong v-text="songTargetAlias"></strong> 单独设置歌曲（仅该账号使用）</p>
+            </div>
+            <div class="flex-1 overflow-auto p-2" style="max-height:50vh;">
+                <div v-if="songResults.length === 0" class="text-gray-400 text-center py-8 text-sm">搜索你喜欢的歌曲</div>
+                <div v-for="song in songResults" :key="song.id" @click="selectSong(song)" class="flex items-center gap-3 p-3 hover:bg-purple-50 rounded-lg cursor-pointer transition">
+                    <div class="w-10 h-10 bg-purple-100 rounded flex items-center justify-center text-purple-500 text-lg flex-shrink-0">🎵</div>
+                    <div class="flex-1 min-w-0">
+                        <p class="text-sm font-medium text-gray-800 truncate" v-text="song.name"></p>
+                        <p class="text-xs text-gray-400 truncate" v-text="`${song.singer} · ${song.album}`"></p>
+                    </div>
+                    <button class="text-xs px-3 py-1 bg-purple-500 text-white rounded hover:bg-purple-600 flex-shrink-0">选择</button>
+                </div>
+            </div>
+            <div class="p-3 border-t text-center">
+                <button @click="clearSong()" class="text-xs text-gray-400 hover:text-red-500">恢复为默认歌曲</button>
+            </div>
+        </div>
+    </div>
+
 </div>
 
 <!-- Toast 通知 -->
@@ -364,6 +434,15 @@
             // 日志弹窗
             const showLogModal = ref(false);
             const logs = ref([]);
+
+            // 歌曲搜索
+            const showSongModal = ref(false);
+            const songKeyword = ref('');
+            const songResults = ref([]);
+            const songTargetAlias = ref('');
+            const songTargetAcc = ref(null);
+            const globalSong = ref({ song_id: '', song_name: '', singer: '' });
+            const songIsGlobal = ref(false);
 
             async function fetchLogs() {
                 try {
@@ -407,6 +486,9 @@
                 try {
                     const data = await apiCall('/api/accounts');
                     accounts.value = data.accounts || [];
+                    if (data.global_song) {
+                        globalSong.value = data.global_song;
+                    }
                 } catch (e) {}
             }
 
@@ -631,6 +713,143 @@
                 }
             }
 
+            // 歌曲搜索
+            async function openGlobalSongSearch() {
+                songIsGlobal.value = true;
+                songTargetAlias.value = '全局默认';
+                songTargetAcc.value = null;
+                songKeyword.value = globalSong.value.song_name || '';
+                songResults.value = [];
+                showSongModal.value = true;
+                if (globalSong.value.song_name) {
+                    await searchSongs();
+                }
+            }
+
+            async function openSongSearch(acc) {
+                songIsGlobal.value = false;
+                songTargetAlias.value = acc.alias;
+                songTargetAcc.value = acc;
+                songKeyword.value = '';
+                songResults.value = [];
+                showSongModal.value = true;
+                // 如果有已选歌曲，直接搜索作为推荐
+                if (acc.song_name) {
+                    songKeyword.value = acc.song_name;
+                    await searchSongs();
+                }
+            }
+
+            async function searchSongs() {
+                if (!songKeyword.value.trim()) return;
+                loading.value = true;
+                try {
+                    const data = await apiCall('/api/song/search', {
+                        method: 'POST',
+                        body: JSON.stringify({ keyword: songKeyword.value, limit: 20 }),
+                    });
+                    songResults.value = data.results || [];
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function selectSong(song) {
+                if (songIsGlobal.value) {
+                    loading.value = true;
+                    try {
+                        await apiCall('/api/song/global-set', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                                song_id: song.id,
+                                song_name: song.name,
+                                singer: song.singer,
+                            }),
+                        });
+                        showToast(`已设置全局默认歌曲: ${song.name}`);
+                        showSongModal.value = false;
+                        await refreshAccounts();
+                    } finally {
+                        loading.value = false;
+                    }
+                } else {
+                    const alias = songTargetAlias.value;
+                    if (!alias) return;
+                    loading.value = true;
+                    try {
+                        await apiCall('/api/song/set', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                                alias: alias,
+                                song_id: song.id,
+                                song_name: song.name,
+                                singer: song.singer,
+                            }),
+                        });
+                        showToast(`已设置歌曲: ${song.name}`);
+                        showSongModal.value = false;
+                        await refreshAccounts();
+                    } finally {
+                        loading.value = false;
+                    }
+                }
+            }
+
+            async function clearSong() {
+                if (songIsGlobal.value) {
+                    loading.value = true;
+                    try {
+                        await apiCall('/api/song/global-clear', { method: 'POST' });
+                        showToast('已清除全局默认歌曲，恢复为硬编码默认');
+                        showSongModal.value = false;
+                        await refreshAccounts();
+                    } finally {
+                        loading.value = false;
+                    }
+                } else {
+                    const alias = songTargetAlias.value;
+                    if (!alias) return;
+                    loading.value = true;
+                    try {
+                        await apiCall('/api/song/set', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                                alias: alias,
+                                song_id: '',
+                                song_name: '',
+                                singer: '',
+                            }),
+                        });
+                        showToast('已恢复为默认歌曲');
+                        showSongModal.value = false;
+                        await refreshAccounts();
+                    } finally {
+                        loading.value = false;
+                    }
+                }
+            }
+
+            async function clearGlobalSong() {
+                loading.value = true;
+                try {
+                    await apiCall('/api/song/global-clear', { method: 'POST' });
+                    showToast('已清除全局默认歌曲');
+                    await refreshAccounts();
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function getEffectiveSong(acc) {
+                if (acc.song_name) {
+                    return { name: acc.song_name, singer: acc.singer, type: 'per-account' };
+                }
+                if (globalSong.value.song_name) {
+                    return { name: globalSong.value.song_name, singer: globalSong.value.singer, type: 'global' };
+                }
+                return { name: '默认歌曲', singer: '', type: 'default' };
+            }
+
             onMounted(async () => {
                 await refreshAccounts();
                 await refreshAutoStatus();
@@ -650,12 +869,15 @@
                 showQRModal, qrImageUrl, qrAlias, qrStatus,
                 showInfoModal, accountInfo,
                 showLogModal, logs,
+                showSongModal, songKeyword, songResults, songTargetAlias,
                 reportAlias, reportImageUrl,
                 refreshAccounts, switchAccount, confirmDelete, submitBind,
                 openQRLogin, cancelQR,
                 queryInfo,
                 reportPlay, batchReportAll, autoStart, autoStop, batchAutoStartAll,
                 batchRefreshAll, getReport, fetchLogs,
+                openSongSearch, searchSongs, selectSong, clearSong, clearGlobalSong,
+                openGlobalSongSearch, globalSong, getEffectiveSong, songIsGlobal,
             };
         }
     }).mount('#app');

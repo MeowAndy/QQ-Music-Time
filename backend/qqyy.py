@@ -25,6 +25,7 @@ IMGSHARE_URL = "https://imgshare.y.qq.com/imgshare/"
 SOUND_POWER_WEBCKEY = "QueryLevelDetailPage_GetRank_GetSoundPowerEntry_GetUserSafetyTips_GetTaskModules"
 SUMMARY_WEBCKEY = "GetBar_GetRank"
 DETAIL_WEBCKEY = "GetDetail"
+SEARCH_URL = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg"
 SUMMARY_PAGE_URL = "https://y.qq.com/m/client/listen_record_report/index.html"
 DETAIL_PAGE_URL = "https://y.qq.com/m/client/listen_record_report/index_new.html"
 DEFAULT_TIMEOUT = 15
@@ -297,6 +298,33 @@ def fetch_qr_code(timeout: int = DEFAULT_TIMEOUT) -> tuple[str, str]:
     return base64_image, identifier
 
 
+def search_songs(keyword: str, limit: int = 20) -> list[dict[str, Any]]:
+    """搜索 QQ 音乐歌曲"""
+    params = {
+        "is_xml": 0,
+        "format": "json",
+        "key": keyword,
+        "count": limit,
+    }
+    try:
+        resp = requests.get(SEARCH_URL, params=params, timeout=DEFAULT_TIMEOUT)
+        resp.raise_for_status()
+        data = resp.json()
+        song_list = data.get("data", {}).get("song", {}).get("itemlist", [])
+        results = []
+        for item in song_list:
+            results.append({
+                "id": str(item.get("id", "")),
+                "mid": item.get("mid", ""),
+                "name": item.get("name", ""),
+                "singer": item.get("singer", ""),
+                "album": item.get("album", ""),
+            })
+        return results
+    except (requests.RequestException, KeyError, TypeError) as exc:
+        raise QQMusicClientError(f"搜索歌曲失败: {exc}")
+
+
 def poll_qr_status(identifier: str, timeout: int = 60, request_timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any] | None:
     result = _request_json(
         "GET",
@@ -412,19 +440,32 @@ def build_play_time_key(optime: str, qq: str) -> str:
     return hashlib.md5(timekey_str.encode("utf-8")).hexdigest().upper()
 
 
-def report_play_time(uin: str, authst: str, timeout: int = DEFAULT_TIMEOUT) -> str:
+def report_play_time(
+    uin: str,
+    authst: str,
+    timeout: int = DEFAULT_TIMEOUT,
+    song_id: str = "",
+    song_name: str = "",
+    singer: str = "",
+) -> str:
     qq = uin
     optime = str(int(time.time()))
     timekey = build_play_time_key(optime, qq)
-    xml_body = replace_xml_fields(
-        PLAY_TIME_XML_TEMPLATE,
-        qq=qq,
-        QQ=qq,
-        authst=authst,
-        optime=optime,
-        time=PLAY_TIME_DURATION,
-        timekey=timekey,
-    )
+    replacements: dict[str, str] = {
+        "qq": qq,
+        "QQ": qq,
+        "authst": authst,
+        "optime": optime,
+        "time": PLAY_TIME_DURATION,
+        "timekey": timekey,
+    }
+    if song_id:
+        replacements["songid"] = song_id
+    if song_name:
+        replacements["co_singer"] = song_name
+    if singer:
+        replacements["singerid"] = singer
+    xml_body = replace_xml_fields(PLAY_TIME_XML_TEMPLATE, **replacements)
     return _request_text(
         "POST",
         PLAY_TIME_URL,

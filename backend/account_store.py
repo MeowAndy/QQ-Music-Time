@@ -29,6 +29,9 @@ class StoredAccount:
     qqmusic_key: str
     updated_at: int
     credential: str | None = None
+    song_id: str = ""
+    song_name: str = ""
+    singer: str = ""
 
 
 class AccountStore:
@@ -100,12 +103,18 @@ class AccountStore:
         credential = account.get("credential")
         if not isinstance(credential, str):
             credential = None
+        song_id = account.get("song_id", "")
+        song_name = account.get("song_name", "")
+        singer = account.get("singer", "")
         return StoredAccount(
             alias=alias,
             uin=uin,
             qqmusic_key=qqmusic_key,
             updated_at=updated_at,
             credential=credential,
+            song_id=song_id if isinstance(song_id, str) else "",
+            song_name=song_name if isinstance(song_name, str) else "",
+            singer=singer if isinstance(singer, str) else "",
         )
 
     def upsert_account(self, user_key: str, alias: str, uin: str, qqmusic_key: str, credential: str | None = None) -> None:
@@ -206,6 +215,49 @@ class AccountStore:
                 account["credential"] = credential
             self._save(payload)
 
+    def update_account_song(self, user_key: str, alias: str, song_id: str, song_name: str, singer: str) -> None:
+        with self._lock:
+            user_key = self._require_non_empty(user_key, "user_key")
+            alias = self._require_non_empty(alias, "alias")
+            payload = self._load()
+            user_record = self._get_user_record(payload, user_key)
+            if not user_record:
+                raise AccountNotFoundError(f"未找到别名为 {alias} 的账号")
+            accounts = self._get_accounts(user_record)
+            account = accounts.get(alias)
+            if not isinstance(account, dict):
+                raise AccountNotFoundError(f"未找到别名为 {alias} 的账号")
+            account["song_id"] = song_id
+            account["song_name"] = song_name
+            account["singer"] = singer
+            self._save(payload)
+
+    def get_global_song(self, user_key: str) -> dict[str, str]:
+        """获取全局默认歌曲配置"""
+        payload = self._load()
+        user_record = self._get_user_record(payload, user_key)
+        if not user_record:
+            return {"song_id": "", "song_name": "", "singer": ""}
+        return {
+            "song_id": user_record.get("default_song_id", ""),
+            "song_name": user_record.get("default_song_name", ""),
+            "singer": user_record.get("default_singer", ""),
+        }
+
+    def set_global_song(self, user_key: str, song_id: str, song_name: str, singer: str) -> None:
+        """设置全局默认歌曲（单个账号未设置歌曲时使用）"""
+        with self._lock:
+            user_key = self._require_non_empty(user_key, "user_key")
+            payload = self._load()
+            user_record = self._get_user_record(payload, user_key)
+            if not user_record:
+                user_record = {"default_account": None, "accounts": {}}
+                payload[user_key] = user_record
+            user_record["default_song_id"] = song_id
+            user_record["default_song_name"] = song_name
+            user_record["default_singer"] = singer
+            self._save(payload)
+
     def resolve_account(self, user_key: str, alias: str | None = None) -> StoredAccount:
         payload = self._load()
         user_record = self._get_user_record(payload, user_key)
@@ -235,3 +287,12 @@ class AccountStore:
         """获取所有用户的 key 列表（用于多账号管理）"""
         payload = self._load()
         return list(payload.keys())
+
+    def get_effective_song(self, user_key: str, account: StoredAccount) -> tuple[str, str, str]:
+        """按优先级解析账号实际使用的歌曲: 单账号设置 > 全局设置 > 硬编码默认"""
+        if account.song_id:
+            return account.song_id, account.song_name, account.singer
+        global_song = self.get_global_song(user_key)
+        if global_song["song_id"]:
+            return global_song["song_id"], global_song["song_name"], global_song["singer"]
+        return ("", "", "")

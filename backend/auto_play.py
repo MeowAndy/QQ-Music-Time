@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .account_store import StoredAccount
-from .qqyy import QQMusicAuth, QQMusicClient, QQMusicClientError, format_play_time, report_play_time
+from .qqyy import QQMusicAuth, QQMusicClient, QQMusicClientError, format_play_time, report_play_time, DEFAULT_TIMEOUT
 
 
 AUTO_PLAY_TARGET_SECONDS = 24 * 3600
@@ -90,6 +90,9 @@ def calculate_auto_play_progress_state(
 class AutoPlayTaskState:
     account: StoredAccount
     task: asyncio.Task
+    song_id: str = ""
+    song_name: str = ""
+    singer: str = ""
     callback: Any = None
 
 
@@ -127,9 +130,18 @@ class AutoPlayManager:
         state = self.tasks.get(self.build_task_key(user_key, alias))
         return state is not None and not state.task.done()
 
-    async def report_once(self, account: StoredAccount) -> None:
+    async def report_once(self, account: StoredAccount, song_id: str = "", song_name: str = "", singer: str = "") -> None:
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(self.executor, report_play_time, account.uin, account.qqmusic_key)
+        await loop.run_in_executor(
+            self.executor,
+            report_play_time,
+            account.uin,
+            account.qqmusic_key,
+            DEFAULT_TIMEOUT,
+            song_id or account.song_id,
+            song_name or account.song_name,
+            singer or account.singer,
+        )
 
     def start(
         self,
@@ -138,6 +150,9 @@ class AutoPlayManager:
         callback: Any = None,
         initial_count: int = 0,
         initial_delay: bool = False,
+        song_id: str = "",
+        song_name: str = "",
+        singer: str = "",
     ) -> bool:
         self.cleanup()
         key = self.build_task_key(user_key, account.alias)
@@ -150,9 +165,13 @@ class AutoPlayManager:
                 account,
                 initial_count=initial_count,
                 initial_delay=initial_delay,
+                song_id=song_id,
+                song_name=song_name,
+                singer=singer,
             )
         )
-        self.tasks[key] = AutoPlayTaskState(account=account, task=task, callback=callback)
+        self.tasks[key] = AutoPlayTaskState(account=account, task=task, callback=callback,
+                                            song_id=song_id, song_name=song_name, singer=singer)
         task.add_done_callback(lambda done_task, task_key=key: self._on_task_done(task_key, done_task))
         return True
 
@@ -210,6 +229,9 @@ class AutoPlayManager:
         account: StoredAccount,
         initial_count: int = 0,
         initial_delay: bool = False,
+        song_id: str = "",
+        song_name: str = "",
+        singer: str = "",
     ) -> str:
         client = self._make_client(account)
         loop = asyncio.get_running_loop()
@@ -232,7 +254,7 @@ class AutoPlayManager:
 
         while True:
             try:
-                await self.report_once(account)
+                await self.report_once(account, song_id, song_name, singer)
             except Exception as exc:
                 return f'账号 "{account.alias}" 刷时长请求失败，自动刷时长已停止'
             count += 1
